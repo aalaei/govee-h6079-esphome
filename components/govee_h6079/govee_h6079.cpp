@@ -2,7 +2,7 @@
 #include "govee_h6079.h"
 #include "esphome/core/log.h"
 #include "esphome/core/helpers.h"
-#include "mbedtls/aes.h"
+#include "aes128.h"
 #include <cstring>
 
 namespace esphome {
@@ -26,16 +26,12 @@ void GoveeH6079::build_frame_(uint8_t pro, uint8_t cmd, const std::vector<uint8_
 }
 
 void GoveeH6079::aes_block_(bool encrypt, const uint8_t key[16], const uint8_t in[16], uint8_t out[16]) {
-  mbedtls_aes_context ctx;
-  mbedtls_aes_init(&ctx);
-  if (encrypt) {
-    mbedtls_aes_setkey_enc(&ctx, key, 128);
-    mbedtls_aes_crypt_ecb(&ctx, MBEDTLS_AES_ENCRYPT, in, out);
-  } else {
-    mbedtls_aes_setkey_dec(&ctx, key, 128);
-    mbedtls_aes_crypt_ecb(&ctx, MBEDTLS_AES_DECRYPT, in, out);
-  }
-  mbedtls_aes_free(&ctx);
+  // Bundled AES-128 ECB (see aes128.h) — no mbedtls dependency, so this compiles on
+  // any ESP-IDF version / device component mix. Output matches mbedtls byte-for-byte.
+  if (encrypt)
+    aes128::encrypt_block(key, in, out);
+  else
+    aes128::decrypt_block(key, in, out);
 }
 
 // Standard RC4 (KSA + PRGA), symmetric — matches Govee Safe.f()/g().
