@@ -1,0 +1,18 @@
+# Secrets — never commit real credentials
+secrets.yaml
+
+# ESPHome build artifacts
+.esphome/
+build/
+.pioenvs/
+.piolibdeps/
+
+# Python
+__pycache__/
+*.pyc
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store

@@ -1,0 +1,458 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Govee Floor Lamp Pro H6079 — reusable ESPHome package (fully local, no cloud).
+#
+# Include this from any ESP32 device config and override the substitutions below.
+# Minimal usage in your device YAML:
+#
+#   substitutions:
+#     govee_mac: "AA:BB:CC:DD:EE:FF"        # your lamp's BLE MAC (required)
+#   packages:
+#     govee: github://aalaei/govee-h6079-esphome/packages/govee_h6079.yaml@main
+#
+# Your device config still provides the globals it owns: esphome.name, the esp32
+# board/framework, wifi, api (encryption key), ota, logger. This package adds the
+# BLE link, the hub, every entity, and a Home Assistant sub-device they all attach
+# to — so one ESP32 can run this alongside its other jobs.
+#
+# All entities are assigned to the sub-device ${govee_hub_id}_dev, named
+# ${govee_device_name}. Override any substitution from your own config.
+# ─────────────────────────────────────────────────────────────────────────────
+
+substitutions:
+  # REQUIRED — the Bluetooth LE MAC of your lamp (find it with an ESP32 BLE scan or
+  # a phone BLE scanner; it is a local device address, not a secret).
+  govee_mac: "AA:BB:CC:DD:EE:FF"
+  # Shown as the Home Assistant device name all entities group under.
+  govee_device_name: "Govee Floor Lamp Pro"
+  # Unique id prefix. Change it only if you include this package more than once on
+  # one ESP32 (two lamps): give each a distinct prefix.
+  govee_hub_id: govee_lamp
+  # esp-idf framework is required (it provides mbedtls, used for the AES handshake).
+
+# Pull the C++/Python component straight from this repo.
+external_components:
+  - source:
+      type: git
+      url: https://github.com/aalaei/govee-h6079-esphome
+      ref: main
+    components: [govee_h6079]
+
+# Home Assistant sub-device: every entity below attaches to it via device_id.
+esphome:
+  devices:
+    - id: ${govee_hub_id}_dev
+      name: ${govee_device_name}
+      # The lamp is a separate physical device reached *via* this ESP32 node.
+      relation: via
+
+# BLE stack + the link to the lamp.
+esp32_ble_tracker:
+ble_client:
+  - mac_address: ${govee_mac}
+    id: ${govee_hub_id}_ble
+
+# The Govee hub (performs the encrypted session handshake and owns the frame bus).
+govee_h6079:
+  id: ${govee_hub_id}
+  ble_client_id: ${govee_hub_id}_ble
+
+# ── Native HA actions (callable as esphome.<node>_<action>) ──────────────────────
+# These expose the finer-grained controls that don't map to a single entity.
+api:
+  actions:
+    # Per-segment colour (14 segments, 0-13). color is one 0xRRGGBB int (red = 16711680).
+    - action: ${govee_hub_id}_set_segment
+      variables: { segment: int, color: int }
+      then:
+        - lambda: 'id(${govee_hub_id}).set_segment_color(segment, color);'
+    # Whole-bar gradient: a list of 0xRRGGBB ints spread across the 14 segments.
+    - action: ${govee_hub_id}_set_gradient
+      variables: { colors: "int[]" }
+      then:
+        - lambda: 'id(${govee_hub_id}).set_segment_gradient(colors);'
+    # Per-segment brightness (0-100 %). Scales that segment's current colour.
+    - action: ${govee_hub_id}_set_segment_brightness
+      variables: { segment: int, brightness: int }
+      then:
+        - lambda: 'id(${govee_hub_id}).set_segment_brightness(segment, brightness);'
+    # High-res "sketch" mode: 54 addressable pixels, one 0xRRGGBB each.
+    - action: ${govee_hub_id}_set_pixels
+      variables: { colors: "int[]" }
+      then:
+        - lambda: 'id(${govee_hub_id}).set_pixels(colors);'
+    # Realtime whole-device colour via the lamp's mic / DreamView engine. Call rapidly
+    # to stream live colour (music / ambient / screen sync); a keepalive holds it.
+    - action: ${govee_hub_id}_set_realtime_color
+      variables: { r: int, g: int, b: int }
+      then:
+        - lambda: 'id(${govee_hub_id}).set_realtime_color(r, g, b);'
+    # Leave realtime/mic streaming and return the bar to a solid colour.
+    - action: ${govee_hub_id}_stop_realtime
+      variables: { r: int, g: int, b: int }
+      then:
+        - lambda: 'id(${govee_hub_id}).stop_realtime(r, g, b);'
+    # Built-in rainbow streaming demo through the realtime mic path.
+    - action: ${govee_hub_id}_realtime_demo
+      variables: { fps: int, seconds: int }
+      then:
+        - lambda: 'id(${govee_hub_id}).realtime_demo(fps, seconds);'
+    # DreamView-like flowing gradient across the 14 segments (our own colour-path animation).
+    - action: ${govee_hub_id}_dreamview_demo
+      variables: { seconds: int, fps: int, bands: int }
+      then:
+        - lambda: 'id(${govee_hub_id}).dreamview_demo(seconds, fps, bands);'
+    # Music colour for colour-capable music effects: one 0xRRGGBB for the active effect.
+    - action: ${govee_hub_id}_set_music_color
+      variables: { color: int }
+      then:
+        - lambda: 'id(${govee_hub_id}).set_music_color(color);'
+    # Rhythm effect (code 114): Dynamic (soft:false) vs Soft (soft:true).
+    - action: ${govee_hub_id}_set_music_rhythm_soft
+      variables: { soft: bool }
+      then:
+        - lambda: 'id(${govee_hub_id}).set_music_rhythm_soft(soft);'
+    # Rhythm colour palette: one or more 0xRRGGBB colours the effect cycles through.
+    - action: ${govee_hub_id}_set_music_rhythm_colors
+      variables: { colors: "int[]" }
+      then:
+        - lambda: 'id(${govee_hub_id}).set_music_rhythm_colors(colors);'
+    # Rhythm "dazzling" sparkle toggle.
+    - action: ${govee_hub_id}_set_music_dazzling
+      variables: { enabled: bool }
+      then:
+        - lambda: 'id(${govee_hub_id}).set_music_dazzling(enabled);'
+
+# ── Entities ─────────────────────────────────────────────────────────────────────
+light:
+  - platform: govee_h6079
+    govee_h6079_id: ${govee_hub_id}
+    device_id: ${govee_hub_id}_dev
+    name: "Floor Lamp"
+    # Software fades: BLE writes are throttled (~120 ms) and the final value is always
+    # sent, so on/off and colour changes ramp smoothly. Override per call with
+    # `transition: <seconds>`; 0s = instant.
+    default_transition_length: 400ms
+    effects:
+      # Smooth whole-bar rainbow via the lamp's mic / DreamView realtime stream.
+      - lambda:
+          name: "Realtime"
+          update_interval: 50ms
+          lambda: 'id(${govee_hub_id}).effect_realtime_step();'
+      # Rainbow colours flowing up the bar in 4 moving zones (colour mode).
+      - lambda:
+          name: "Flow"
+          update_interval: 30ms
+          lambda: 'id(${govee_hub_id}).effect_flow_step();'
+      # Whole bar cycling smoothly through the rainbow (colour mode).
+      - lambda:
+          name: "Rainbow"
+          update_interval: 55ms
+          lambda: 'id(${govee_hub_id}).effect_rainbow_step();'
+
+switch:
+  - platform: govee_h6079
+    govee_h6079_id: ${govee_hub_id}
+    device_id: ${govee_hub_id}_dev
+    feature: white_noise
+    name: "White Noise"
+  - platform: govee_h6079
+    govee_h6079_id: ${govee_hub_id}
+    device_id: ${govee_hub_id}_dev
+    feature: bt_speaker
+    name: "Bluetooth Speaker"
+  - platform: govee_h6079
+    govee_h6079_id: ${govee_hub_id}
+    device_id: ${govee_hub_id}_dev
+    feature: do_not_disturb
+    name: "Do Not Disturb"
+  - platform: govee_h6079
+    govee_h6079_id: ${govee_hub_id}
+    device_id: ${govee_hub_id}_dev
+    feature: base_light
+    name: "Base Light"
+  - platform: govee_h6079
+    govee_h6079_id: ${govee_hub_id}
+    device_id: ${govee_hub_id}_dev
+    feature: pairing
+    name: "BT Pairing Mode"
+  - platform: govee_h6079
+    govee_h6079_id: ${govee_hub_id}
+    device_id: ${govee_hub_id}_dev
+    feature: pairing_blink
+    name: "Blink While Pairing"
+  # When on, selecting a Scene also auto-plays a matching ambient sound (by scene name).
+  - platform: template
+    device_id: ${govee_hub_id}_dev
+    name: "Scene Sound Sync"
+    icon: mdi:music-note-plus
+    optimistic: true
+    turn_on_action:
+      - lambda: 'id(${govee_hub_id}).set_scene_sound_sync(true);'
+    turn_off_action:
+      - lambda: 'id(${govee_hub_id}).set_scene_sound_sync(false);'
+  # Rhythm music effect style: off = Dynamic (snappier), on = Soft (gentler).
+  - platform: template
+    device_id: ${govee_hub_id}_dev
+    name: "Music Soft Mode"
+    icon: mdi:waveform
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    turn_on_action:
+      - lambda: 'id(${govee_hub_id}).set_music_rhythm_soft(true);'
+    turn_off_action:
+      - lambda: 'id(${govee_hub_id}).set_music_rhythm_soft(false);'
+  # "Dazzling" sparkle overlay for the Rhythm/Touching music effects (on by default).
+  - platform: template
+    device_id: ${govee_hub_id}_dev
+    name: "Music Dazzling"
+    icon: mdi:shimmer
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    turn_on_action:
+      - lambda: 'id(${govee_hub_id}).set_music_dazzling(true);'
+    turn_off_action:
+      - lambda: 'id(${govee_hub_id}).set_music_dazzling(false);'
+
+number:
+  - platform: govee_h6079
+    govee_h6079_id: ${govee_hub_id}
+    device_id: ${govee_hub_id}_dev
+    # 0x79 is the device master volume (applies to the BT speaker too, not just white noise).
+    kind: white_noise_volume
+    name: "Volume"
+  - platform: govee_h6079
+    govee_h6079_id: ${govee_hub_id}
+    device_id: ${govee_hub_id}_dev
+    kind: sleep_timer
+    name: "Sleep Timer"
+    unit_of_measurement: "min"
+  - platform: govee_h6079
+    govee_h6079_id: ${govee_hub_id}
+    device_id: ${govee_hub_id}_dev
+    kind: music_sensitivity
+    name: "Music Sensitivity"
+    unit_of_measurement: "%"
+
+button:
+  - platform: template
+    device_id: ${govee_hub_id}_dev
+    name: "Disconnect BT phone"
+    on_press:
+      lambda: 'id(${govee_hub_id}).send_frame(0x33, 0x30, {0x34, 0x01});'
+  - platform: template
+    device_id: ${govee_hub_id}_dev
+    name: "Enter BT pairing"
+    on_press:
+      lambda: 'id(${govee_hub_id}).send_frame(0x33, 0x30, {0x02, 0x01});'
+
+select:
+  - platform: govee_h6079
+    govee_h6079_id: ${govee_hub_id}
+    device_id: ${govee_hub_id}_dev
+    name: "White Noise Track"
+    mode: white_noise_track
+    # Selecting a track enables white noise and plays it (33 75 01 <code>).
+    items:
+      - { name: "Aqua",                   code: 2 }
+      - { name: "Happy Tune",             code: 256 }
+      - { name: "Bird Chirp",             code: 512 }
+      - { name: "Bubble",                 code: 514 }
+      - { name: "Chirp",                  code: 768 }
+      - { name: "Water Drop",             code: 770 }
+      - { name: "bonFire",                code: 1024 }
+      - { name: "River",                  code: 1026 }
+      - { name: "Sprinkle",               code: 1280 }
+      - { name: "Beach Waves",            code: 1282 }
+      - { name: "Soft Music",             code: 1536 }
+      - { name: "Fireworks",              code: 1538 }
+      - { name: "Pitter Patter",          code: 2818 }
+      - { name: "Dreamland",              code: 20738 }
+      - { name: "Sunset Glow",            code: 20994 }
+      - { name: "Meditation",             code: 21250 }
+      - { name: "Seagull",                code: 21506 }
+      - { name: "Magic Land",             code: 21762 }
+      - { name: "Halloween",              code: 62721 }
+      - { name: "Christmas",              code: 62977 }
+      - { name: "SpaceJourney",           code: 63233 }
+      - { name: "Universe",               code: 63489 }
+      - { name: "Little Train",           code: 63745 }
+      - { name: "Raindrops in Mountains", code: 64001 }
+      - { name: "Sand Grains",            code: 64257 }
+      - { name: "Thunderstorm",           code: 64513 }
+      - { name: "Windbell",               code: 64769 }
+      - { name: "Spring Wind",            code: 65025 }
+      - { name: "Moonlight",              code: 65281 }
+  - platform: govee_h6079
+    govee_h6079_id: ${govee_hub_id}
+    device_id: ${govee_hub_id}_dev
+    name: "Music Mode"
+    mode: music_effect
+    # Mic/music-reactive effects: 33 05 13 <effect> <sensitivity>. Use "Music Sensitivity".
+    items:
+      - { name: "Spring",     code: 133 }
+      - { name: "Splash",     code: 132 }
+      - { name: "Stippling",  code: 131 }
+      - { name: "Fantasy",    code: 116 }
+      - { name: "Luminous",   code: 81 }
+      - { name: "Fusion",     code: 79 }
+      - { name: "Hopping",    code: 51 }
+      - { name: "Rhythm",     code: 114 }
+      - { name: "Touching",   code: 115 }
+      - { name: "Custom DIY", code: 130 }
+  # Scenes: baked from Govee's per-SKU light-effect library. Selecting one uploads its
+  # effect data over BLE (0xA3/0x0A) and activates scene mode (33 05 04 <code>).
+  - platform: template
+    device_id: ${govee_hub_id}_dev
+    name: "Scene"
+    icon: mdi:palette
+    optimistic: true
+    set_action:
+      - lambda: 'id(${govee_hub_id}).set_scene_by_name(x);'
+    options:
+      - "Sunrise"
+      - "Sunset"
+      - "Rainbow"
+      - "Aurora"
+      - "Forest"
+      - "Ocean"
+      - "Snowing"
+      - "Firefly"
+      - "River"
+      - "Flower Field"
+      - "Desert"
+      - "Glacier"
+      - "Wave"
+      - "Spring Wind"
+      - "Cherry blossoms"
+      - "Lava"
+      - "Ripple"
+      - "Fire"
+      - "Sky"
+      - "Sailboat"
+      - "Blue Sky"
+      - "Sunset Glow"
+      - "Moonlit Night"
+      - "Dense fog"
+      - "Garden"
+      - "Karst Cave"
+      - "Cornfield"
+      - "Peach Orchard"
+      - "Rustling leaves"
+      - "Lake"
+      - "Berry"
+      - "Blue Sky & Grasslands"
+      - "Christmas"
+      - "Halloween"
+      - "Easter"
+      - "Valentine's Day"
+      - "Father's Day"
+      - "Mother's Day"
+      - "Birthday"
+      - "Fireworks"
+      - "Candlelight"
+      - "Christmas Bell"
+      - "Christmas Tree"
+      - "Halloween (13217)"
+      - "Graveyard"
+      - "New Years"
+      - "Thanksgiving"
+      - "Saint Patrick's Day"
+      - "Carnival"
+      - "Dance Party"
+      - "White Light"
+      - "Morning"
+      - "Afternoon"
+      - "Twilight"
+      - "Reading"
+      - "Work"
+      - "Fish tank"
+      - "Sports"
+      - "Movie"
+      - "Technology"
+      - "Candy"
+      - "Little Train"
+      - "Pumpkin Spice"
+      - "Dreamlike"
+      - "Sweet"
+      - "Profound"
+      - "Romantic"
+      - "Mysterious"
+      - "Soothing"
+      - "Happy"
+      - "Care"
+      - "Warm"
+      - "Quiet"
+      - "Tenderness"
+      - "Meditation"
+      - "Excited"
+      - "Fascination"
+      - "Breathe"
+      - "Gradient"
+      - "Graffiti"
+      - "Gleam"
+      - "Dripping"
+      - "Crossing"
+      - "Intersection"
+      - "Marbles"
+      - "Alternate"
+      - "Dancing"
+      - "Flow"
+      - "Split"
+      - "Strike"
+      - "Fluctuate"
+      - "Raindrops in Mountains"
+      - "Sprinkle"
+      - "Thunderstorm"
+      - "Raining"
+      - "Starry Sky"
+      - "Dreamland"
+      - "Night"
+      - "Milky Way"
+      - "Night Light"
+      - "Mercury"
+      - "Earth"
+      - "Mars"
+      - "Jupiter"
+      - "Saturn"
+      - "Uranus"
+
+text_sensor:
+  - platform: govee_h6079
+    govee_h6079_id: ${govee_hub_id}
+    device_id: ${govee_hub_id}_dev
+    name: "Lamp Mode"
+    kind: mode
+    entity_category: diagnostic
+  - platform: govee_h6079
+    govee_h6079_id: ${govee_hub_id}
+    device_id: ${govee_hub_id}_dev
+    name: "White Noise Code"
+    kind: white_noise_code
+    entity_category: diagnostic
+  - platform: govee_h6079
+    govee_h6079_id: ${govee_hub_id}
+    device_id: ${govee_hub_id}_dev
+    name: "Music Mode Code"
+    kind: music_code
+    entity_category: diagnostic
+  - platform: govee_h6079
+    govee_h6079_id: ${govee_hub_id}
+    device_id: ${govee_hub_id}_dev
+    name: "BT Connected Device"
+    kind: bt_device_name
+    entity_category: diagnostic
+
+binary_sensor:
+  - platform: govee_h6079
+    govee_h6079_id: ${govee_hub_id}
+    device_id: ${govee_hub_id}_dev
+    kind: bt_connected
+    name: "BT Audio Connected"
+    device_class: connectivity
+    entity_category: diagnostic
+  - platform: govee_h6079
+    govee_h6079_id: ${govee_hub_id}
+    device_id: ${govee_hub_id}_dev
+    kind: bt_pair_status
+    name: "BT Pairing"
+    entity_category: diagnostic

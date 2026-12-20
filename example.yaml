@@ -1,0 +1,41 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Example device config for the Govee Floor Lamp Pro H6079.
+#
+# Copy this to your ESPHome dashboard (or `esphome run example.yaml`), set your
+# lamp's MAC in `govee_mac`, and fill in secrets.yaml (see secrets.yaml.example).
+#
+# This file owns the globals a device always defines (name, board, wifi, api, ota,
+# logger). The `packages:` include pulls the BLE link, the hub, every entity, and
+# the Home Assistant sub-device from this repo.
+# ─────────────────────────────────────────────────────────────────────────────
+
+substitutions:
+  govee_mac: "AA:BB:CC:DD:EE:FF"          # <-- your lamp's BLE MAC address
+  # Optional overrides:
+  # govee_device_name: "Living Room Lamp"
+  # govee_hub_id: govee_lamp
+
+esphome:
+  name: govee-h6079
+
+esp32:
+  board: esp32-c3-devkitm-1               # any ESP32 / S3 / C3 within BLE range
+  framework:
+    type: esp-idf                         # REQUIRED: esp-idf provides mbedtls (AES)
+
+logger:
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+api:
+  encryption:
+    key: !secret api_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+packages:
+  govee: github://aalaei/govee-h6079-esphome/packages/govee_h6079.yaml@main
